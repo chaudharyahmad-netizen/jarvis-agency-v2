@@ -1,0 +1,356 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JARVIS — Voice Commander</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #090d16;
+      color: #e6edf3;
+      display: flex;
+      justify-content: center;
+      padding: 24px;
+    }
+    .app {
+      width: 100%;
+      max-width: 880px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #1f2937;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+    .badge {
+      background: #0f2942;
+      color: #38bdf8;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 240px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #374151;
+      background: #0b101b;
+      color: #fff;
+    }
+    button {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      background: #0284c7;
+      color: #fff;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    button.secondary {
+      background: #1f2937;
+      color: #e5e7eb;
+    }
+    button.listening {
+      background: #dc2626;
+      color: #fff;
+    }
+    button.approve {
+      background: #16a34a;
+    }
+    button.reject {
+      background: #dc2626;
+    }
+    .approval-box {
+      display: none;
+      background: #172554;
+      border: 1px solid #2563eb;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .log-box {
+      background: #070b12;
+      border: 1px solid #1f2937;
+      border-radius: 10px;
+      padding: 14px;
+      height: 360px;
+      overflow-y: auto;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .log-entry {
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #111827;
+    }
+    .agent-tag {
+      font-weight: 700;
+      color: #38bdf8;
+      margin-right: 6px;
+    }
+    .agent-tag.ERROR {
+      color: #f87171;
+    }
+    .agent-tag.APPROVAL {
+      color: #4ade80;
+    }
+    .status-note {
+      font-size: 13px;
+      color: #93c5fd;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top">
+      <div>
+        <h2 style="margin:0;">JARVIS — Agent 1 (Voice Commander)</h2>
+        <small style="color:#9ca3af;">Stage 1 of 5 • Live Voice + Web Search + Approval Gate</small>
+      </div>
+      <span id="healthBadge" class="badge">CHECKING...</span>
+    </div>
+
+    <div class="controls">
+      <button id="micBtn" class="secondary" type="button">🎤 Speak</button>
+      <button id="stopVoiceBtn" class="secondary" type="button">🔇 Stop Audio</button>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#cbd5e1;">
+        <input type="checkbox" id="voiceReplyToggle" checked /> Speak Reply
+      </label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#cbd5e1;">
+        <input type="checkbox" id="searchToggle" checked /> Web Search
+      </label>
+      <span id="micStatus" class="status-note">Ready</span>
+    </div>
+
+    <div class="controls">
+      <input id="cmdInput" type="text" placeholder="Type or speak a command to JARVIS..." />
+      <button id="sendBtn" type="button">Send</button>
+    </div>
+
+    <div id="approvalBox" class="approval-box">
+      <div id="approvalTitle" style="font-weight:700;margin-bottom:6px;"></div>
+      <div id="approvalBrief" style="font-size:13px;color:#dbeafe;margin-bottom:10px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="approveBtn" class="approve" type="button">Approve</button>
+        <button id="rejectBtn" class="reject" type="button">Reject</button>
+      </div>
+    </div>
+
+    <div id="logBox" class="log-box"></div>
+  </div>
+
+  <script>
+    const logBox = document.getElementById('logBox');
+    const cmdInput = document.getElementById('cmdInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const micBtn = document.getElementById('micBtn');
+    const stopVoiceBtn = document.getElementById('stopVoiceBtn');
+    const micStatus = document.getElementById('micStatus');
+    const healthBadge = document.getElementById('healthBadge');
+    const voiceReplyToggle = document.getElementById('voiceReplyToggle');
+    const searchToggle = document.getElementById('searchToggle');
+    const approvalBox = document.getElementById('approvalBox');
+    const approvalTitle = document.getElementById('approvalTitle');
+    const approvalBrief = document.getElementById('approvalBrief');
+    const approveBtn = document.getElementById('approveBtn');
+    const rejectBtn = document.getElementById('rejectBtn');
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function speak(text) {
+      if (!voiceReplyToggle.checked || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.05;
+      window.speechSynthesis.speak(utter);
+    }
+
+    function render(data) {
+      if (data.logs) {
+        logBox.innerHTML = data.logs.map(l => `
+          <div class="log-entry">
+            <span class="agent-tag ${escapeHtml(l.agent)}">[${escapeHtml(l.agent)}]</span>
+            <span>${escapeHtml(l.message).replace(/\n/g, '<br>')}</span>
+          </div>
+        `).join('');
+        logBox.scrollTop = logBox.scrollHeight;
+      }
+
+      if (data.pendingApproval) {
+        approvalBox.style.display = 'block';
+        approvalTitle.textContent = data.pendingApproval.title;
+        approvalBrief.textContent = data.pendingApproval.brief;
+      } else {
+        approvalBox.style.display = 'none';
+      }
+    }
+
+    async function loadStatus() {
+      try {
+        const [healthRes, statusRes] = await Promise.all([
+          fetch('/api/health'),
+          fetch('/api/status')
+        ]);
+        const health = await healthRes.json();
+        const status = await statusRes.json();
+        healthBadge.textContent = health.hasApiKey ? 'ONLINE • API READY' : 'ONLINE • NO API KEY';
+        render(status);
+      } catch (err) {
+        healthBadge.textContent = 'OFFLINE';
+        micStatus.textContent = 'Cannot reach server.js on port 3000.';
+      }
+    }
+
+    async function sendCommand(text) {
+      const msg = (text ?? cmdInput.value).trim();
+      if (!msg) return;
+      cmdInput.value = '';
+      sendBtn.disabled = true;
+      micStatus.textContent = 'Processing...';
+      try {
+        const res = await fetch('/api/jarvis/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: msg,
+            enableSearch: searchToggle.checked
+          })
+        });
+        const data = await res.json();
+        render(data);
+        if (data.error) {
+          micStatus.textContent = `Error: ${data.error}`;
+        } else {
+          micStatus.textContent = 'Ready';
+          if (data.reply) speak(data.reply);
+        }
+      } catch (err) {
+        micStatus.textContent = 'Network error sending command.';
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+
+    async function decideApproval(approved) {
+      const res = await fetch('/api/approval/decide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved })
+      });
+      const data = await res.json();
+      render(data);
+    }
+
+    sendBtn.addEventListener('click', () => sendCommand());
+    cmdInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendCommand();
+    });
+    stopVoiceBtn.addEventListener('click', () => {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    });
+    approveBtn.addEventListener('click', () => decideApproval(true));
+    rejectBtn.addEventListener('click', () => decideApproval(false));
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let isListening = false;
+
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+
+      recognition.onstart = () => {
+        isListening = true;
+        micBtn.classList.add('listening');
+        micBtn.textContent = '⏹️ Listening...';
+        micStatus.textContent = 'Speak now...';
+      };
+
+      recognition.onresult = (event) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        cmdInput.value = transcript;
+        if (event.results[event.results.length - 1].isFinal) {
+          micStatus.textContent = `Heard: "${transcript.trim()}"`;
+          sendCommand(transcript.trim());
+        } else {
+          micStatus.textContent = `Hearing: "${transcript}"`;
+        }
+      };
+
+      recognition.onerror = (event) => {
+        isListening = false;
+        micBtn.classList.remove('listening');
+        micBtn.textContent = '🎤 Speak';
+        if (event.error === 'not-allowed') {
+          micStatus.textContent = 'Mic blocked: Click the lock/mic icon in the browser address bar and allow Microphone.';
+        } else if (event.error === 'no-speech') {
+          micStatus.textContent = 'No speech detected. Click Speak and try again.';
+        } else if (event.error === 'network') {
+          micStatus.textContent = 'Speech service network error. Check internet or use text input.';
+        } else {
+          micStatus.textContent = `Mic error: ${event.error}`;
+        }
+      };
+
+      recognition.onend = () => {
+        isListening = false;
+        micBtn.classList.remove('listening');
+        micBtn.textContent = '🎤 Speak';
+      };
+
+      micBtn.addEventListener('click', async () => {
+        if (isListening) {
+          recognition.stop();
+          return;
+        }
+        try {
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream.getTracks().forEach(t => t.stop());
+          }
+          recognition.start();
+        } catch (err) {
+          micStatus.textContent = 'Mic access denied. Enable microphone in Windows Privacy Settings & browser bar.';
+        }
+      });
+    } else {
+      micBtn.disabled = true;
+      micBtn.textContent = 'Mic Unsupported';
+      micStatus.textContent = 'Browser does not support Web Speech API. Use Chrome or Edge.';
+    }
+
+    loadStatus();
+  </script>
+</body>
+</html>
